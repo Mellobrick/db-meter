@@ -1,0 +1,915 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Studio dB Meter — Live Sound Level Analyzer</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700;800&display=swap" rel="stylesheet">
+    
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        studio: {
+                            950: '#07090e',
+                            900: '#0c1017',
+                            800: '#131924',
+                            700: '#1e2736',
+                            600: '#2e3b4e',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Custom Range Slider Styling */
+        input[type=range] {
+            -webkit-appearance: none;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 18px;
+            width: 18px;
+            border-radius: 50%;
+            background: #38bdf8;
+            border: 2px solid #0c1017;
+            cursor: pointer;
+            margin-top: -7px;
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.5);
+            transition: transform 0.15s ease;
+        }
+        input[type=range]::-webkit-slider-thumb:hover {
+            transform: scale(1.15);
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: #1e2736;
+            border-radius: 9999px;
+        }
+        /* Subtle pulsing animation for live indicator */
+        @keyframes pulse-ring {
+            0% { transform: scale(0.8); opacity: 0.8; }
+            100% { transform: scale(2.2); opacity: 0; }
+        }
+        .live-dot::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            border-radius: 9999px;
+            background-color: inherit;
+            animation: pulse-ring 1.5s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+        }
+        /* Hide scrollbars cleanly */
+        body {
+            background-color: #07090e;
+            background-image: radial-gradient(circle at 50% 0%, rgba(30, 41, 59, 0.35) 0%, transparent 60%);
+        }
+    </style>
+</head>
+<body class="text-slate-100 min-h-screen flex flex-col font-sans antialiased selection:bg-sky-500/30">
+
+    <!-- Top Navigation / Header -->
+    <header class="w-full border-b border-studio-700/60 bg-studio-950/80 backdrop-blur-md sticky top-0 z-30">
+        <div class="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+                <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400 via-sky-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-sky-500/20">
+                    <!-- Sound Wave Icon -->
+                    <svg class="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v18m-4-14v10m8-10v10M4 10v4m16-4v4" />
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-base sm:text-lg font-bold tracking-tight text-white leading-none">Studio dB Meter</h1>
+                    <p class="text-[11px] font-mono text-slate-400 mt-1 flex items-center gap-1.5">
+                        <span id="statusDot" class="relative inline-block w-2 h-2 rounded-full bg-slate-500"></span>
+                        <span id="statusText">STANDBY</span>
+                    </p>
+                </div>
+            </div>
+
+            <!-- Action Controls -->
+            <div class="flex items-center gap-2 sm:gap-3">
+                <button id="holdBtn" disabled class="px-3 py-2 rounded-xl text-xs sm:text-sm font-medium border border-studio-700 bg-studio-800/80 text-slate-300 hover:bg-studio-700 hover:text-white transition-all flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed">
+                    <svg id="holdIcon" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                    <span class="hidden sm:inline">Hold Peak</span>
+                </button>
+
+                <button id="toggleBtn" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-emerald-500 hover:bg-emerald-400 text-studio-950 shadow-lg shadow-emerald-500/20 transition-all flex items-center gap-2 active:scale-95">
+                    <svg id="toggleIcon" class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+                        <path d="M12 14a3 3 0 003-3V5a3 3 0 10-6 0v6a3 3 0 003 3z"/>
+                        <path d="M19 11a1 1 0 10-2 0 5 5 0 01-10 0 1 1 0 10-2 0 7 7 0 006 6.92V20H8a1 1 0 100 2h8a1 1 0 100-2h-3v-2.08A7 7 0 0019 11z"/>
+                    </svg>
+                    <span id="toggleLabel">Start Listening</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Dashboard Container -->
+    <main class="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+
+        <!-- Error / Permission Banner (Hidden by default) -->
+        <div id="errorBanner" class="hidden rounded-2xl border border-red-500/40 bg-red-500/10 p-4 flex items-start gap-3 text-red-200">
+            <svg class="w-5 h-5 text-red-400 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+            </svg>
+            <div class="flex-1 text-sm">
+                <p id="errorTitle" class="font-semibold text-red-300">Microphone Access Required</p>
+                <p id="errorMessage" class="text-red-200/80 mt-0.5">Please allow microphone permissions in your browser settings to measure live sound levels.</p>
+            </div>
+            <button id="dismissErrorBtn" class="text-red-300 hover:text-white p-1 rounded-lg">
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+            </button>
+        </div>
+
+        <!-- Top Grid: Radial Gauge + Stats & Calibration -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+            <!-- Left Column: Prominent Live Radial/Arc Gauge -->
+            <section class="lg:col-span-7 bg-studio-900/90 border border-studio-700/70 rounded-3xl p-5 sm:p-6 shadow-2xl flex flex-col items-center justify-between relative overflow-hidden">
+                <!-- Dynamic Ambient Glow behind Gauge -->
+                <div id="gaugeGlow" class="absolute inset-0 pointer-events-none opacity-20 transition-colors duration-300" style="background: radial-gradient(circle at 50% 45%, #10b981, transparent 60%);"></div>
+
+                <div class="w-full flex items-center justify-between z-10">
+                    <span class="text-xs font-mono uppercase tracking-widest text-slate-400">Live SPL Estimate</span>
+                    <span id="categoryBadge" class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 transition-colors duration-300">
+                        Quiet Room
+                    </span>
+                </div>
+
+                <!-- Radial Arc Gauge Canvas -->
+                <div class="relative w-full max-w-[380px] aspect-[4/3] my-2 flex items-center justify-center z-10">
+                    <canvas id="gaugeCanvas" class="w-full h-full"></canvas>
+                    
+                    <!-- Center Digital Readout Overlay -->
+                    <div class="absolute inset-0 flex flex-col items-center justify-center pt-10 pointer-events-none">
+                        <div class="flex items-baseline gap-1">
+                            <span id="dbReadout" class="font-mono font-extrabold text-6xl sm:text-7xl tracking-tighter text-white drop-shadow-md transition-colors duration-150">--</span>
+                            <span class="font-mono text-lg sm:text-xl font-semibold text-slate-400">dB</span>
+                        </div>
+                        <span id="peakHoldIndicator" class="mt-2 px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-amber-500/20 text-amber-300 border border-amber-500/30 opacity-0 transition-opacity duration-200">
+                            PEAK HOLD ACTIVE
+                        </span>
+                    </div>
+                </div>
+
+                <!-- Bottom Mini Scale Bar -->
+                <div class="w-full flex items-center justify-between text-[11px] font-mono text-slate-400 px-4 z-10">
+                    <span>0 dB</span>
+                    <span>30</span>
+                    <span>60</span>
+                    <span>90</span>
+                    <span>120+ dB</span>
+                </div>
+            </section>
+
+            <!-- Right Column: Stats Cards, Reset & Calibration -->
+            <section class="lg:col-span-5 flex flex-col gap-5">
+                
+                <!-- Live Stats Cards -->
+                <div class="bg-studio-900/90 border border-studio-700/70 rounded-3xl p-5 shadow-xl flex-1 flex flex-col justify-between">
+                    <div class="flex items-center justify-between mb-4">
+                        <h2 class="text-sm font-semibold text-slate-200 tracking-wide">Session Statistics</h2>
+                        <button id="resetStatsBtn" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-studio-800 hover:bg-studio-700 border border-studio-700 text-slate-300 hover:text-white transition-colors flex items-center gap-1.5 active:scale-95">
+                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                            </svg>
+                            Reset
+                        </button>
+                    </div>
+
+                    <div class="grid grid-cols-3 gap-3">
+                        <!-- Min Card -->
+                        <div class="bg-studio-950/70 border border-studio-700/60 rounded-2xl p-3.5 text-center">
+                            <p class="text-[11px] font-mono uppercase tracking-wider text-slate-400">Min</p>
+                            <p id="minDb" class="font-mono font-bold text-2xl sm:text-3xl text-emerald-400 mt-1">--</p>
+                            <p class="text-[10px] font-mono text-slate-500 mt-0.5">dB</p>
+                        </div>
+
+                        <!-- Avg Card -->
+                        <div class="bg-studio-950/70 border border-studio-700/60 rounded-2xl p-3.5 text-center">
+                            <p class="text-[11px] font-mono uppercase tracking-wider text-slate-400">Avg</p>
+                            <p id="avgDb" class="font-mono font-bold text-2xl sm:text-3xl text-sky-400 mt-1">--</p>
+                            <p class="text-[10px] font-mono text-slate-500 mt-0.5">dB</p>
+                        </div>
+
+                        <!-- Peak Card -->
+                        <div class="bg-studio-950/70 border border-studio-700/60 rounded-2xl p-3.5 text-center">
+                            <p class="text-[11px] font-mono uppercase tracking-wider text-slate-400">Peak</p>
+                            <p id="maxDb" class="font-mono font-bold text-2xl sm:text-3xl text-rose-400 mt-1">--</p>
+                            <p class="text-[10px] font-mono text-slate-500 mt-0.5">dB</p>
+                        </div>
+                    </div>
+
+                    <p class="text-xs text-slate-500 mt-4 leading-relaxed">
+                        Readings are estimated relative to microphone sensitivity. Consumer mics may vary by ±10 dB from calibrated SPL meters.
+                    </p>
+                </div>
+
+                <!-- Calibration Offset Card -->
+                <div class="bg-studio-900/90 border border-studio-700/70 rounded-3xl p-5 shadow-xl">
+                    <div class="flex items-center justify-between mb-3">
+                        <div>
+                            <h2 class="text-sm font-semibold text-slate-200">Mic Calibration Offset</h2>
+                            <p class="text-xs text-slate-400 mt-0.5">Fine-tune readings for your device</p>
+                        </div>
+                        <span id="offsetValue" class="font-mono text-sm font-bold px-2.5 py-1 rounded-lg bg-studio-950 border border-studio-700 text-sky-400">
+                            0 dB
+                        </span>
+                    </div>
+
+                    <div class="flex items-center gap-3 mt-4">
+                        <span class="text-xs font-mono text-slate-500">-20</span>
+                        <input id="calibrationSlider" type="range" min="-20" max="20" step="1" value="0" class="w-full" aria-label="Calibration Offset">
+                        <span class="text-xs font-mono text-slate-500">+20</span>
+                    </div>
+
+                    <div class="flex justify-end mt-2">
+                        <button id="zeroOffsetBtn" class="text-[11px] font-mono text-slate-400 hover:text-sky-400 transition-colors">
+                            Reset to 0 dB
+                        </button>
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <!-- Middle Section: Real-time Scrolling History Graph -->
+        <section class="bg-studio-900/90 border border-studio-700/70 rounded-3xl p-5 sm:p-6 shadow-xl">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <div>
+                    <h2 class="text-sm font-semibold text-slate-200 tracking-wide">Real-Time Level History</h2>
+                    <p class="text-xs text-slate-400 mt-0.5">Scrolling waveform of decibel changes over the last ~15 seconds</p>
+                </div>
+                <div class="flex items-center gap-4 text-[11px] font-mono text-slate-400">
+                    <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span> Quiet</span>
+                    <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-yellow-400"></span> Moderate</span>
+                    <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-orange-400"></span> Loud</span>
+                    <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-red-500"></span> Danger</span>
+                </div>
+            </div>
+
+            <div class="w-full h-48 sm:h-56 bg-studio-950/90 rounded-2xl border border-studio-700/60 overflow-hidden relative">
+                <canvas id="historyCanvas" class="w-full h-full block"></canvas>
+            </div>
+        </section>
+
+        <!-- Bottom Section: Sound Level Reference Guide -->
+        <section class="bg-studio-900/90 border border-studio-700/70 rounded-3xl p-5 sm:p-6 shadow-xl">
+            <div class="mb-4">
+                <h2 class="text-sm font-semibold text-slate-200 tracking-wide">Sound Level Reference Guide</h2>
+                <p class="text-xs text-slate-400 mt-0.5">The active category highlights automatically based on live sound pressure levels</p>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3" id="referenceGrid">
+                <!-- Category 1: Quiet -->
+                <div data-cat="quiet" class="ref-card rounded-2xl border border-studio-700/60 bg-studio-950/60 p-4 transition-all duration-200">
+                    <div class="flex items-center justify-between mb-2">
+                        <span class="text-xs font-mono font-bold text-emerald-400">0 – 45 dB</span>
+                        <span class="w-2.5 h-2.5 rounded-full bg-emerald-400/80"></span>
+                    </div>
+                    <h3 class="text-sm font-semibold text-white">Quiet Room</h3>
+                    <p class="text-xs text-slate-400 mt-1">Whisper, library, calm bedroom, rustling leaves.</p>
+                </div>
+
+                <!-- Category 2: Moderate -->
+                <div data-cat="moderate" class="ref-card rounded-2xl border border-studio-700/60 bg-studio-950/60 p-4 transition-all duration-200">
+                    <div class="flex items-center justify-between mb-2">
+                        <span class="text-xs font-mono font-bold text-yellow-400">46 – 70 dB</span>
+                        <span class="w-2.5 h-2.5 rounded-full bg-yellow-400/80"></span>
+                    </div>
+                    <h3 class="text-sm font-semibold text-white">Normal Conversation</h3>
+                    <p class="text-xs text-slate-400 mt-1">Office chatter, quiet restaurant, air conditioner.</p>
+                </div>
+
+                <!-- Category 3: Loud -->
+                <div data-cat="loud" class="ref-card rounded-2xl border border-studio-700/60 bg-studio-950/60 p-4 transition-all duration-200">
+                    <div class="flex items-center justify-between mb-2">
+                        <span class="text-xs font-mono font-bold text-orange-400">71 – 95 dB</span>
+                        <span class="w-2.5 h-2.5 rounded-full bg-orange-400/80"></span>
+                    </div>
+                    <h3 class="text-sm font-semibold text-white">Loud Traffic</h3>
+                    <p class="text-xs text-slate-400 mt-1">Busy street, vacuum cleaner, blender, hair dryer.</p>
+                </div>
+
+                <!-- Category 4: Dangerous -->
+                <div data-cat="danger" class="ref-card rounded-2xl border border-studio-700/60 bg-studio-950/60 p-4 transition-all duration-200">
+                    <div class="flex items-center justify-between mb-2">
+                        <span class="text-xs font-mono font-bold text-red-400">96+ dB</span>
+                        <span class="w-2.5 h-2.5 rounded-full bg-red-500/80"></span>
+                    </div>
+                    <h3 class="text-sm font-semibold text-white">Dangerous / Concert</h3>
+                    <p class="text-xs text-slate-400 mt-1">Live concert, siren, power tools. Hearing risk!</p>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Application Logic -->
+    <script>
+        (function () {
+            'use strict';
+
+            // ------------------------------------------------------------------
+            // 1. DOM Elements
+            // ------------------------------------------------------------------
+            const toggleBtn = document.getElementById('toggleBtn');
+            const toggleLabel = document.getElementById('toggleLabel');
+            const toggleIcon = document.getElementById('toggleIcon');
+            const holdBtn = document.getElementById('holdBtn');
+            const peakHoldIndicator = document.getElementById('peakHoldIndicator');
+            const statusDot = document.getElementById('statusDot');
+            const statusText = document.getElementById('statusText');
+
+            const dbReadout = document.getElementById('dbReadout');
+            const categoryBadge = document.getElementById('categoryBadge');
+            const gaugeGlow = document.getElementById('gaugeGlow');
+
+            const minDbEl = document.getElementById('minDb');
+            const avgDbEl = document.getElementById('avgDb');
+            const maxDbEl = document.getElementById('maxDb');
+            const resetStatsBtn = document.getElementById('resetStatsBtn');
+
+            const calibrationSlider = document.getElementById('calibrationSlider');
+            const offsetValueEl = document.getElementById('offsetValue');
+            const zeroOffsetBtn = document.getElementById('zeroOffsetBtn');
+
+            const errorBanner = document.getElementById('errorBanner');
+            const errorTitle = document.getElementById('errorTitle');
+            const errorMessage = document.getElementById('errorMessage');
+            const dismissErrorBtn = document.getElementById('dismissErrorBtn');
+
+            const gaugeCanvas = document.getElementById('gaugeCanvas');
+            const gaugeCtx = gaugeCanvas.getContext('2d');
+            const historyCanvas = document.getElementById('historyCanvas');
+            const historyCtx = historyCanvas.getContext('2d');
+
+            const refCards = document.querySelectorAll('.ref-card');
+
+            // ------------------------------------------------------------------
+            // 2. App State
+            // ------------------------------------------------------------------
+            let audioCtx = null;
+            let analyser = null;
+            let mediaStream = null;
+            let dataArray = null;
+            let rafId = null;
+
+            let isListening = false;
+            let isHeld = false;
+
+            let currentDb = 0;
+            let smoothedDb = 0;
+            let calibrationOffset = 0;
+
+            // Session Statistics
+            let minDb = Infinity;
+            let maxDb = -Infinity;
+            let dbSum = 0;
+            let dbCount = 0;
+
+            // Scrolling History Buffer (~180 frames)
+            const HISTORY_SIZE = 180;
+            const historyBuffer = new Array(HISTORY_SIZE).fill(null);
+
+            // ------------------------------------------------------------------
+            // 3. Helper: Color & Category Mapping
+            // ------------------------------------------------------------------
+            function getSoundProfile(db) {
+                if (db <= 45) {
+                    return {
+                        id: 'quiet',
+                        label: 'Quiet Room',
+                        hex: '#10b981', // emerald-500
+                        badgeClass: 'px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 transition-colors duration-300',
+                        cardRing: 'ring-2 ring-emerald-400/70 bg-emerald-500/10 border-emerald-500/50 scale-[1.02]'
+                    };
+                } else if (db <= 70) {
+                    return {
+                        id: 'moderate',
+                        label: 'Normal Conversation',
+                        hex: '#eab308', // yellow-500
+                        badgeClass: 'px-2.5 py-1 rounded-full text-xs font-semibold bg-yellow-500/15 text-yellow-400 border border-yellow-500/30 transition-colors duration-300',
+                        cardRing: 'ring-2 ring-yellow-400/70 bg-yellow-500/10 border-yellow-500/50 scale-[1.02]'
+                    };
+                } else if (db <= 95) {
+                    return {
+                        id: 'loud',
+                        label: 'Loud Traffic',
+                        hex: '#f97316', // orange-500
+                        badgeClass: 'px-2.5 py-1 rounded-full text-xs font-semibold bg-orange-500/15 text-orange-400 border border-orange-500/30 transition-colors duration-300',
+                        cardRing: 'ring-2 ring-orange-400/70 bg-orange-500/10 border-orange-500/50 scale-[1.02]'
+                    };
+                } else {
+                    return {
+                        id: 'danger',
+                        label: 'Dangerous / Concert',
+                        hex: '#ef4444', // red-500
+                        badgeClass: 'px-2.5 py-1 rounded-full text-xs font-semibold bg-red-500/20 text-red-400 border border-red-500/40 transition-colors duration-300',
+                        cardRing: 'ring-2 ring-red-500/80 bg-red-500/15 border-red-500/60 scale-[1.02]'
+                    };
+                }
+            }
+
+            // ------------------------------------------------------------------
+            // 4. Canvas Resizing (High-DPI Crisp Rendering)
+            // ------------------------------------------------------------------
+            function resizeCanvas(canvas, ctx) {
+                const dpr = window.devicePixelRatio || 1;
+                const rect = canvas.getBoundingClientRect();
+                canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+                canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            }
+
+            function handleResize() {
+                resizeCanvas(gaugeCanvas, gaugeCtx);
+                resizeCanvas(historyCanvas, historyCtx);
+                drawGauge(isListening ? smoothedDb : 0, isListening ? maxDb : -Infinity);
+                drawHistory();
+            }
+
+            window.addEventListener('resize', handleResize);
+
+            // ------------------------------------------------------------------
+            // 5. Drawing: Radial Arc Gauge
+            // ------------------------------------------------------------------
+            function drawGauge(value, peakVal) {
+                const rect = gaugeCanvas.getBoundingClientRect();
+                const w = rect.width;
+                const h = rect.height;
+                gaugeCtx.clearRect(0, 0, w, h);
+
+                const cx = w / 2;
+                const cy = h * 0.68;
+                const radius = Math.min(w * 0.42, h * 0.56);
+                const startAngle = Math.PI * 0.80; // 144°
+                const endAngle = Math.PI * 2.20;   // 396°
+                const totalSpan = endAngle - startAngle;
+                const maxScale = 120;
+
+                const lineWidth = Math.max(16, radius * 0.16);
+
+                // Background Track Arc
+                gaugeCtx.beginPath();
+                gaugeCtx.arc(cx, cy, radius, startAngle, endAngle);
+                gaugeCtx.lineWidth = lineWidth;
+                gaugeCtx.lineCap = 'round';
+                gaugeCtx.strokeStyle = '#1a2230';
+                gaugeCtx.stroke();
+
+                // Tick marks around the outside
+                const tickRadiusOuter = radius + lineWidth * 0.72;
+                const tickRadiusInner = radius + lineWidth * 0.52;
+                for (let i = 0; i <= 12; i++) {
+                    const t = i / 12;
+                    const angle = startAngle + t * totalSpan;
+                    const isMajor = i % 3 === 0;
+                    gaugeCtx.beginPath();
+                    gaugeCtx.moveTo(
+                        cx + Math.cos(angle) * (isMajor ? tickRadiusInner - 3 : tickRadiusInner),
+                        cy + Math.sin(angle) * (isMajor ? tickRadiusInner - 3 : tickRadiusInner)
+                    );
+                    gaugeCtx.lineTo(
+                        cx + Math.cos(angle) * tickRadiusOuter,
+                        cy + Math.sin(angle) * tickRadiusOuter
+                    );
+                    gaugeCtx.lineWidth = isMajor ? 2.5 : 1.2;
+                    gaugeCtx.strokeStyle = isMajor ? '#64748b' : '#334155';
+                    gaugeCtx.stroke();
+                }
+
+                // Active Value Arc
+                const clamped = Math.max(0, Math.min(maxScale, value));
+                const valueAngle = startAngle + (clamped / maxScale) * totalSpan;
+
+                if (clamped > 0.5) {
+                    const grad = gaugeCtx.createLinearGradient(cx - radius, cy, cx + radius, cy);
+                    grad.addColorStop(0.0, '#10b981');
+                    grad.addColorStop(0.45, '#eab308');
+                    grad.addColorStop(0.75, '#f97316');
+                    grad.addColorStop(1.0, '#ef4444');
+
+                    gaugeCtx.beginPath();
+                    gaugeCtx.arc(cx, cy, radius, startAngle, valueAngle);
+                    gaugeCtx.lineWidth = lineWidth;
+                    gaugeCtx.lineCap = 'round';
+                    gaugeCtx.strokeStyle = grad;
+                    gaugeCtx.stroke();
+                }
+
+                // Peak Marker Needle on the Arc
+                if (Number.isFinite(peakVal) && peakVal > 0) {
+                    const clampedPeak = Math.max(0, Math.min(maxScale, peakVal));
+                    const peakAngle = startAngle + (clampedPeak / maxScale) * totalSpan;
+                    const px1 = cx + Math.cos(peakAngle) * (radius - lineWidth * 0.65);
+                    const py1 = cy + Math.sin(peakAngle) * (radius - lineWidth * 0.65);
+                    const px2 = cx + Math.cos(peakAngle) * (radius + lineWidth * 0.65);
+                    const py2 = cy + Math.sin(peakAngle) * (radius + lineWidth * 0.65);
+
+                    gaugeCtx.beginPath();
+                    gaugeCtx.moveTo(px1, py1);
+                    gaugeCtx.lineTo(px2, py2);
+                    gaugeCtx.lineWidth = 3;
+                    gaugeCtx.strokeStyle = '#f8fafc';
+                    gaugeCtx.lineCap = 'round';
+                    gaugeCtx.stroke();
+                }
+            }
+
+            // ------------------------------------------------------------------
+            // 6. Drawing: Real-Time Scrolling History Graph
+            // ------------------------------------------------------------------
+            function drawHistory() {
+                const rect = historyCanvas.getBoundingClientRect();
+                const w = rect.width;
+                const h = rect.height;
+                historyCtx.clearRect(0, 0, w, h);
+
+                const paddingLeft = 40;
+                const paddingRight = 12;
+                const paddingTop = 14;
+                const paddingBottom = 20;
+                const graphW = Math.max(1, w - paddingLeft - paddingRight);
+                const graphH = Math.max(1, h - paddingTop - paddingBottom);
+                const maxScale = 120;
+
+                // Horizontal Grid Lines & Labels
+                const gridLevels = [0, 30, 60, 90, 120];
+                historyCtx.font = '10px "JetBrains Mono", monospace';
+                historyCtx.textAlign = 'right';
+                historyCtx.textBaseline = 'middle';
+
+                gridLevels.forEach(lvl => {
+                    const y = paddingTop + graphH - (lvl / maxScale) * graphH;
+                    historyCtx.beginPath();
+                    historyCtx.moveTo(paddingLeft, y);
+                    historyCtx.lineTo(w - paddingRight, y);
+                    historyCtx.strokeStyle = lvl === 90 ? 'rgba(239, 68, 68, 0.25)' : 'rgba(51, 65, 85, 0.45)';
+                    historyCtx.lineWidth = 1;
+                    historyCtx.stroke();
+
+                    historyCtx.fillStyle = '#64748b';
+                    historyCtx.fillText(`${lvl}`, paddingLeft - 8, y);
+                });
+
+                // Build Path from historyBuffer
+                const stepX = graphW / (HISTORY_SIZE - 1);
+                const points = [];
+                for (let i = 0; i < HISTORY_SIZE; i++) {
+                    const val = historyBuffer[i];
+                    if (val !== null) {
+                        const x = paddingLeft + i * stepX;
+                        const clamped = Math.max(0, Math.min(maxScale, val));
+                        const y = paddingTop + graphH - (clamped / maxScale) * graphH;
+                        points.push({ x, y, val: clamped });
+                    }
+                }
+
+                if (points.length < 2) {
+                    // Empty state hint
+                    historyCtx.fillStyle = '#475569';
+                    historyCtx.font = '12px "Inter", sans-serif';
+                    historyCtx.textAlign = 'center';
+                    historyCtx.fillText(
+                        isListening ? 'Gathering audio samples...' : 'Click "Start Listening" to begin real-time recording',
+                        paddingLeft + graphW / 2,
+                        paddingTop + graphH / 2
+                    );
+                    return;
+                }
+
+                // Vertical Color Gradient matching dB thresholds
+                const strokeGrad = historyCtx.createLinearGradient(0, paddingTop + graphH, 0, paddingTop);
+                strokeGrad.addColorStop(0.0, '#10b981');
+                strokeGrad.addColorStop(0.4, '#eab308');
+                strokeGrad.addColorStop(0.7, '#f97316');
+                strokeGrad.addColorStop(1.0, '#ef4444');
+
+                const fillGrad = historyCtx.createLinearGradient(0, paddingTop + graphH, 0, paddingTop);
+                fillGrad.addColorStop(0.0, 'rgba(16, 185, 129, 0.05)');
+                fillGrad.addColorStop(0.4, 'rgba(234, 179, 8, 0.14)');
+                fillGrad.addColorStop(0.7, 'rgba(249, 115, 22, 0.20)');
+                fillGrad.addColorStop(1.0, 'rgba(239, 68, 68, 0.28)');
+
+                // Area Fill
+                historyCtx.beginPath();
+                historyCtx.moveTo(points[0].x, paddingTop + graphH);
+                for (let i = 0; i < points.length; i++) {
+                    historyCtx.lineTo(points[i].x, points[i].y);
+                }
+                historyCtx.lineTo(points[points.length - 1].x, paddingTop + graphH);
+                historyCtx.closePath();
+                historyCtx.fillStyle = fillGrad;
+                historyCtx.fill();
+
+                // Main Waveform Stroke
+                historyCtx.beginPath();
+                historyCtx.moveTo(points[0].x, points[0].y);
+                for (let i = 1; i < points.length; i++) {
+                    historyCtx.lineTo(points[i].x, points[i].y);
+                }
+                historyCtx.strokeStyle = strokeGrad;
+                historyCtx.lineWidth = 2.2;
+                historyCtx.lineJoin = 'round';
+                historyCtx.lineCap = 'round';
+                historyCtx.stroke();
+
+                // Glowing dot at the latest point
+                const last = points[points.length - 1];
+                const profile = getSoundProfile(last.val);
+                historyCtx.beginPath();
+                historyCtx.arc(last.x, last.y, 4, 0, Math.PI * 2);
+                historyCtx.fillStyle = '#ffffff';
+                historyCtx.fill();
+                historyCtx.lineWidth = 2;
+                historyCtx.strokeStyle = profile.hex;
+                historyCtx.stroke();
+            }
+
+            // ------------------------------------------------------------------
+            // 7. UI Update Loop
+            // ------------------------------------------------------------------
+            function updateUI(db) {
+                const profile = getSoundProfile(db);
+                const rounded = Math.round(db);
+
+                dbReadout.textContent = rounded;
+                dbReadout.style.color = isHeld ? '#fcd34d' : '#ffffff';
+
+                categoryBadge.textContent = profile.label;
+                categoryBadge.className = profile.badgeClass;
+
+                gaugeGlow.style.background = `radial-gradient(circle at 50% 45%, ${profile.hex}, transparent 60%)`;
+
+                // Update Stats Cards
+                minDbEl.textContent = Number.isFinite(minDb) ? Math.round(minDb) : '--';
+                avgDbEl.textContent = dbCount > 0 ? Math.round(dbSum / dbCount) : '--';
+                maxDbEl.textContent = Number.isFinite(maxDb) ? Math.round(maxDb) : '--';
+
+                // Highlight Active Reference Card
+                refCards.forEach(card => {
+                    card.className = 'ref-card rounded-2xl border border-studio-700/60 bg-studio-950/60 p-4 transition-all duration-200';
+                    if (card.dataset.cat === profile.id) {
+                        card.className += ' ' + profile.cardRing;
+                    }
+                });
+            }
+
+            function processAudio() {
+                if (!isListening || !analyser) return;
+
+                analyser.getFloatTimeDomainData(dataArray);
+
+                // Compute Root Mean Square (RMS)
+                let sumSquares = 0;
+                for (let i = 0; i < dataArray.length; i++) {
+                    sumSquares += dataArray[i] * dataArray[i];
+                }
+                const rms = Math.sqrt(sumSquares / dataArray.length);
+
+                // Convert RMS to dBFS and map to a realistic SPL estimate (+94 dB reference)
+                const minRms = 1e-5;
+                const dbfs = 20 * Math.log10(Math.max(rms, minRms));
+                let rawSpl = dbfs + 94 + calibrationOffset;
+                rawSpl = Math.max(0, Math.min(130, rawSpl));
+
+                currentDb = rawSpl;
+
+                if (!isHeld) {
+                    // Smooth needle response for readability
+                    smoothedDb = smoothedDb === 0 ? currentDb : smoothedDb * 0.78 + currentDb * 0.22;
+
+                    // Update statistics
+                    if (smoothedDb < minDb) minDb = smoothedDb;
+                    if (smoothedDb > maxDb) maxDb = smoothedDb;
+                    dbSum += smoothedDb;
+                    dbCount++;
+
+                    // Push into scrolling history buffer
+                    historyBuffer.shift();
+                    historyBuffer.push(smoothedDb);
+
+                    updateUI(smoothedDb);
+                    drawGauge(smoothedDb, maxDb);
+                    drawHistory();
+                }
+
+                rafId = requestAnimationFrame(processAudio);
+            }
+
+            // ------------------------------------------------------------------
+            // 8. Microphone Controls & Error Handling
+            // ------------------------------------------------------------------
+            function showError(title, message) {
+                errorTitle.textContent = title;
+                errorMessage.textContent = message;
+                errorBanner.classList.remove('hidden');
+            }
+
+            function hideError() {
+                errorBanner.classList.add('hidden');
+            }
+
+            async function startListening() {
+                hideError();
+
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    showError(
+                        'Browser Not Supported',
+                        'Your browser does not support the Web Audio API microphone capture. Please use a modern browser like Chrome, Firefox, Edge, or Safari over HTTPS.'
+                    );
+                    return;
+                }
+
+                try {
+                    mediaStream = await navigator.mediaDevices.getUserMedia({
+                        audio: {
+                            echoCancellation: false,
+                            noiseSuppression: false,
+                            autoGainControl: false
+                        }
+                    });
+
+                    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                    audioCtx = new AudioContextClass();
+                    if (audioCtx.state === 'suspended') {
+                        await audioCtx.resume();
+                    }
+
+                    const source = audioCtx.createMediaStreamSource(mediaStream);
+                    analyser = audioCtx.createAnalyser();
+                    analyser.fftSize = 2048;
+                    analyser.smoothingTimeConstant = 0.2;
+                    source.connect(analyser);
+
+                    dataArray = new Float32Array(analyser.fftSize);
+                    isListening = true;
+                    isHeld = false;
+
+                    // Update UI State
+                    toggleLabel.textContent = 'Stop Listening';
+                    toggleBtn.className = 'px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-rose-500 hover:bg-rose-400 text-white shadow-lg shadow-rose-500/20 transition-all flex items-center gap-2 active:scale-95';
+                    toggleIcon.innerHTML = '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>';
+
+                    holdBtn.disabled = false;
+                    updateHoldButtonUI();
+
+                    statusDot.className = 'relative inline-block w-2 h-2 rounded-full bg-emerald-400 live-dot';
+                    statusText.textContent = 'LIVE';
+
+                    processAudio();
+                } catch (err) {
+                    console.error('Microphone error:', err);
+                    if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+                        showError(
+                            'Microphone Permission Denied',
+                            'Access to your microphone was blocked. Please allow microphone access in your browser address bar settings and try again.'
+                        );
+                    } else if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
+                        showError(
+                            'No Microphone Found',
+                            'We could not detect an audio input device. Please connect a microphone and try again.'
+                        );
+                    } else {
+                        showError(
+                            'Audio Capture Error',
+                            `Unable to start the decibel meter: ${err.message || err.name}`
+                        );
+                    }
+                }
+            }
+
+            function stopListening() {
+                isListening = false;
+                isHeld = false;
+
+                if (rafId) {
+                    cancelAnimationFrame(rafId);
+                    rafId = null;
+                }
+                if (mediaStream) {
+                    mediaStream.getTracks().forEach(track => track.stop());
+                    mediaStream = null;
+                }
+                if (audioCtx) {
+                    audioCtx.close().catch(() => {});
+                    audioCtx = null;
+                }
+                analyser = null;
+
+                // Update UI State
+                toggleLabel.textContent = 'Start Listening';
+                toggleBtn.className = 'px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-emerald-500 hover:bg-emerald-400 text-studio-950 shadow-lg shadow-emerald-500/20 transition-all flex items-center gap-2 active:scale-95';
+                toggleIcon.innerHTML = '<path d="M12 14a3 3 0 003-3V5a3 3 0 10-6 0v6a3 3 0 003 3z"/><path d="M19 11a1 1 0 10-2 0 5 5 0 01-10 0 1 1 0 10-2 0 7 7 0 006 6.92V20H8a1 1 0 100 2h8a1 1 0 100-2h-3v-2.08A7 7 0 0019 11z"/>';
+
+                holdBtn.disabled = true;
+                peakHoldIndicator.classList.add('opacity-0');
+                updateHoldButtonUI();
+
+                statusDot.className = 'relative inline-block w-2 h-2 rounded-full bg-slate-500';
+                statusText.textContent = 'STANDBY';
+            }
+
+            function updateHoldButtonUI() {
+                if (isHeld) {
+                    holdBtn.className = 'px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold border border-amber-500/50 bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 transition-all flex items-center gap-1.5';
+                    peakHoldIndicator.classList.remove('opacity-0');
+                    statusText.textContent = 'PAUSED (HOLD)';
+                    statusDot.className = 'relative inline-block w-2 h-2 rounded-full bg-amber-400';
+                } else {
+                    holdBtn.className = 'px-3 py-2 rounded-xl text-xs sm:text-sm font-medium border border-studio-700 bg-studio-800/80 text-slate-300 hover:bg-studio-700 hover:text-white transition-all flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed';
+                    peakHoldIndicator.classList.add('opacity-0');
+                    if (isListening) {
+                        statusText.textContent = 'LIVE';
+                        statusDot.className = 'relative inline-block w-2 h-2 rounded-full bg-emerald-400 live-dot';
+                    }
+                }
+            }
+
+            function resetStats() {
+                minDb = Infinity;
+                maxDb = -Infinity;
+                dbSum = 0;
+                dbCount = 0;
+                historyBuffer.fill(null);
+
+                minDbEl.textContent = '--';
+                avgDbEl.textContent = '--';
+                maxDbEl.textContent = '--';
+
+                if (!isListening) {
+                    dbReadout.textContent = '--';
+                    drawGauge(0, -Infinity);
+                } else {
+                    drawGauge(smoothedDb, maxDb);
+                }
+                drawHistory();
+            }
+
+            // ------------------------------------------------------------------
+            // 9. Event Listeners
+            // ------------------------------------------------------------------
+            toggleBtn.addEventListener('click', () => {
+                if (isListening) {
+                    stopListening();
+                } else {
+                    startListening();
+                }
+            });
+
+            holdBtn.addEventListener('click', () => {
+                if (!isListening) return;
+                isHeld = !isHeld;
+                updateHoldButtonUI();
+                if (!isHeld) {
+                    dbReadout.style.color = '#ffffff';
+                } else {
+                    dbReadout.style.color = '#fcd34d';
+                }
+            });
+
+            resetStatsBtn.addEventListener('click', resetStats);
+
+            dismissErrorBtn.addEventListener('click', hideError);
+
+            calibrationSlider.addEventListener('input', (e) => {
+                calibrationOffset = parseInt(e.target.value, 10) || 0;
+                const sign = calibrationOffset > 0 ? '+' : '';
+                offsetValueEl.textContent = `${sign}${calibrationOffset} dB`;
+            });
+
+            zeroOffsetBtn.addEventListener('click', () => {
+                calibrationOffset = 0;
+                calibrationSlider.value = 0;
+                offsetValueEl.textContent = '0 dB';
+            });
+
+            // Initialize canvases on load
+            window.addEventListener('load', () => {
+                handleResize();
+            });
+            handleResize();
+        })();
+    </script>
+</body>
+</html>
