@@ -254,20 +254,30 @@
 
         <!-- Middle Section: Real-time Scrolling History Graph -->
         <section class="bg-studio-900/90 border border-studio-700/70 rounded-3xl p-5 sm:p-6 shadow-xl">
-            <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
                     <h2 class="text-sm font-semibold text-slate-200 tracking-wide">Real-Time Level History</h2>
-                    <p class="text-xs text-slate-400 mt-0.5">Scrolling waveform of decibel changes over the last ~15 seconds</p>
+                    <p id="historySubtitle" class="text-xs text-slate-400 mt-0.5">5-minute rolling history with 0.5s bucket peak preservation &amp; spike markers</p>
                 </div>
-                <div class="flex items-center gap-4 text-[11px] font-mono text-slate-400">
-                    <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span> Quiet</span>
-                    <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-yellow-400"></span> Moderate</span>
-                    <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-orange-400"></span> Loud</span>
-                    <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-red-500"></span> Danger</span>
+
+                <div class="flex flex-wrap items-center gap-3">
+                    <!-- Time Window Selector -->
+                    <div class="inline-flex items-center p-1 rounded-xl bg-studio-950 border border-studio-700/70" role="group" aria-label="History Time Window">
+                        <button type="button" data-window="30" class="window-btn px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold text-slate-400 hover:text-white transition-all">30s</button>
+                        <button type="button" data-window="60" class="window-btn px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold text-slate-400 hover:text-white transition-all">1m</button>
+                        <button type="button" data-window="300" class="window-btn px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold bg-sky-500/20 text-sky-400 border border-sky-500/30 transition-all">5m</button>
+                    </div>
+
+                    <!-- Legend -->
+                    <div class="flex items-center gap-3 text-[11px] font-mono text-slate-400">
+                        <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span> Avg</span>
+                        <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-orange-400"></span> 75+ dB</span>
+                        <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-red-500"></span> Peak/Spike</span>
+                    </div>
                 </div>
             </div>
 
-            <div class="w-full h-48 sm:h-56 bg-studio-950/90 rounded-2xl border border-studio-700/60 overflow-hidden relative">
+            <div class="w-full h-56 sm:h-64 bg-studio-950/90 rounded-2xl border border-studio-700/60 overflow-hidden relative">
                 <canvas id="historyCanvas" class="w-full h-full block"></canvas>
             </div>
         </section>
@@ -362,6 +372,8 @@
             const gaugeCtx = gaugeCanvas.getContext('2d');
             const historyCanvas = document.getElementById('historyCanvas');
             const historyCtx = historyCanvas.getContext('2d');
+            const historySubtitle = document.getElementById('historySubtitle');
+            const windowBtns = document.querySelectorAll('.window-btn');
 
             const refCards = document.querySelectorAll('.ref-card');
 
@@ -387,9 +399,18 @@
             let dbSum = 0;
             let dbCount = 0;
 
-            // Scrolling History Buffer (~180 frames)
-            const HISTORY_SIZE = 180;
-            const historyBuffer = new Array(HISTORY_SIZE).fill(null);
+            // 5-Minute Rolling History Buffer (0.5s buckets = 600 samples max)
+            const BUCKET_DURATION_MS = 500; // 0.5 seconds per bucket
+            const MAX_HISTORY_SECONDS = 300; // 5 minutes
+            const MAX_BUCKETS = Math.round((MAX_HISTORY_SECONDS * 1000) / BUCKET_DURATION_MS); // 600
+            let historyBuckets = []; // Each item: { ts, avg, peak }
+            let selectedWindowSeconds = 300; // Default to 5m
+
+            // Active bucket accumulator so spikes are never smoothed away
+            let bucketStartTime = 0;
+            let bucketSum = 0;
+            let bucketCount = 0;
+            let bucketPeak = -Infinity;
 
             // ------------------------------------------------------------------
             // 3. Helper: Color & Category Mapping
@@ -431,7 +452,7 @@
             }
 
             // ------------------------------------------------------------------
-            // 4. Canvas Resizing (High-DPI Crisp Rendering)
+            // 4. Responsive Canvas Resizing
             // ------------------------------------------------------------------
             function resizeCanvas(canvas, ctx) {
                 const dpr = window.devicePixelRatio || 1;
@@ -444,7 +465,7 @@
             function handleResize() {
                 resizeCanvas(gaugeCanvas, gaugeCtx);
                 resizeCanvas(historyCanvas, historyCtx);
-                drawGauge(isListening ? smoothedDb : 0, isListening ? maxDb : -Infinity);
+                drawGauge(smoothedDb, maxDb);
                 drawHistory();
             }
 
@@ -453,91 +474,86 @@
             // ------------------------------------------------------------------
             // 5. Drawing: Radial Arc Gauge
             // ------------------------------------------------------------------
-            function drawGauge(value, peakVal) {
+            function drawGauge(db, peakDb) {
                 const rect = gaugeCanvas.getBoundingClientRect();
                 const w = rect.width;
                 const h = rect.height;
                 gaugeCtx.clearRect(0, 0, w, h);
 
                 const cx = w / 2;
-                const cy = h * 0.68;
-                const radius = Math.min(w * 0.42, h * 0.56);
-                const startAngle = Math.PI * 0.80; // 144°
-                const endAngle = Math.PI * 2.20;   // 396°
-                const totalSpan = endAngle - startAngle;
+                const cy = h * 0.72;
+                const radius = Math.min(w * 0.42, h * 0.6);
+                const startAngle = Math.PI * 0.85;
+                const endAngle = Math.PI * 2.15;
+                const totalAngle = endAngle - startAngle;
                 const maxScale = 120;
 
-                const lineWidth = Math.max(16, radius * 0.16);
-
-                // Background Track Arc
+                // Track background arc
                 gaugeCtx.beginPath();
-                gaugeCtx.arc(cx, cy, radius, startAngle, endAngle);
-                gaugeCtx.lineWidth = lineWidth;
+                gaugeCtx.arc(cx, cy, radius, startAngle, endAngle, false);
+                gaugeCtx.lineWidth = Math.max(14, radius * 0.14);
                 gaugeCtx.lineCap = 'round';
-                gaugeCtx.strokeStyle = '#1a2230';
+                gaugeCtx.strokeStyle = '#1e2736';
                 gaugeCtx.stroke();
 
-                // Tick marks around the outside
-                const tickRadiusOuter = radius + lineWidth * 0.72;
-                const tickRadiusInner = radius + lineWidth * 0.52;
-                for (let i = 0; i <= 12; i++) {
-                    const t = i / 12;
-                    const angle = startAngle + t * totalSpan;
-                    const isMajor = i % 3 === 0;
+                // Tick marks around the arc
+                const tickCount = 24;
+                for (let i = 0; i <= tickCount; i++) {
+                    const frac = i / tickCount;
+                    const angle = startAngle + frac * totalAngle;
+                    const isMajor = i % 6 === 0;
+                    const innerR = radius - (isMajor ? 22 : 16);
+                    const outerR = radius - 8;
+
                     gaugeCtx.beginPath();
-                    gaugeCtx.moveTo(
-                        cx + Math.cos(angle) * (isMajor ? tickRadiusInner - 3 : tickRadiusInner),
-                        cy + Math.sin(angle) * (isMajor ? tickRadiusInner - 3 : tickRadiusInner)
-                    );
-                    gaugeCtx.lineTo(
-                        cx + Math.cos(angle) * tickRadiusOuter,
-                        cy + Math.sin(angle) * tickRadiusOuter
-                    );
+                    gaugeCtx.moveTo(cx + Math.cos(angle) * innerR, cy + Math.sin(angle) * innerR);
+                    gaugeCtx.lineTo(cx + Math.cos(angle) * outerR, cy + Math.sin(angle) * outerR);
                     gaugeCtx.lineWidth = isMajor ? 2.5 : 1.2;
                     gaugeCtx.strokeStyle = isMajor ? '#64748b' : '#334155';
                     gaugeCtx.stroke();
                 }
 
-                // Active Value Arc
-                const clamped = Math.max(0, Math.min(maxScale, value));
-                const valueAngle = startAngle + (clamped / maxScale) * totalSpan;
+                // Active gradient arc
+                const clampedDb = Math.max(0, Math.min(maxScale, db));
+                const activeAngle = startAngle + (clampedDb / maxScale) * totalAngle;
 
-                if (clamped > 0.5) {
-                    const grad = gaugeCtx.createLinearGradient(cx - radius, cy, cx + radius, cy);
-                    grad.addColorStop(0.0, '#10b981');
-                    grad.addColorStop(0.45, '#eab308');
-                    grad.addColorStop(0.75, '#f97316');
-                    grad.addColorStop(1.0, '#ef4444');
+                const grad = gaugeCtx.createLinearGradient(cx - radius, cy, cx + radius, cy);
+                grad.addColorStop(0.0, '#10b981'); // Emerald
+                grad.addColorStop(0.38, '#eab308'); // Yellow
+                grad.addColorStop(0.7, '#f97316'); // Orange
+                grad.addColorStop(1.0, '#ef4444'); // Red
 
+                if (clampedDb > 0.5) {
                     gaugeCtx.beginPath();
-                    gaugeCtx.arc(cx, cy, radius, startAngle, valueAngle);
-                    gaugeCtx.lineWidth = lineWidth;
+                    gaugeCtx.arc(cx, cy, radius, startAngle, activeAngle, false);
+                    gaugeCtx.lineWidth = Math.max(14, radius * 0.14);
                     gaugeCtx.lineCap = 'round';
                     gaugeCtx.strokeStyle = grad;
+                    gaugeCtx.shadowColor = getSoundProfile(clampedDb).hex;
+                    gaugeCtx.shadowBlur = 18;
                     gaugeCtx.stroke();
+                    gaugeCtx.shadowBlur = 0;
                 }
 
-                // Peak Marker Needle on the Arc
-                if (Number.isFinite(peakVal) && peakVal > 0) {
-                    const clampedPeak = Math.max(0, Math.min(maxScale, peakVal));
-                    const peakAngle = startAngle + (clampedPeak / maxScale) * totalSpan;
-                    const px1 = cx + Math.cos(peakAngle) * (radius - lineWidth * 0.65);
-                    const py1 = cy + Math.sin(peakAngle) * (radius - lineWidth * 0.65);
-                    const px2 = cx + Math.cos(peakAngle) * (radius + lineWidth * 0.65);
-                    const py2 = cy + Math.sin(peakAngle) * (radius + lineWidth * 0.65);
+                // Peak marker needle on the arc
+                if (Number.isFinite(peakDb) && peakDb > 0) {
+                    const clampedPeak = Math.max(0, Math.min(maxScale, peakDb));
+                    const peakAngle = startAngle + (clampedPeak / maxScale) * totalAngle;
+                    const pInner = radius - 14;
+                    const pOuter = radius + 12;
 
                     gaugeCtx.beginPath();
-                    gaugeCtx.moveTo(px1, py1);
-                    gaugeCtx.lineTo(px2, py2);
+                    gaugeCtx.moveTo(cx + Math.cos(peakAngle) * pInner, cy + Math.sin(peakAngle) * pInner);
+                    gaugeCtx.lineTo(cx + Math.cos(peakAngle) * pOuter, cy + Math.sin(peakAngle) * pOuter);
                     gaugeCtx.lineWidth = 3;
-                    gaugeCtx.strokeStyle = '#f8fafc';
                     gaugeCtx.lineCap = 'round';
+                    gaugeCtx.strokeStyle = '#f8fafc';
                     gaugeCtx.stroke();
                 }
             }
 
             // ------------------------------------------------------------------
-            // 6. Drawing: Real-Time Scrolling History Graph
+            // 6. Drawing: Real-Time Scrolling History Graph (30s / 1m / 5m)
             // ------------------------------------------------------------------
             function drawHistory() {
                 const rect = historyCanvas.getBoundingClientRect();
@@ -546,50 +562,113 @@
                 historyCtx.clearRect(0, 0, w, h);
 
                 const paddingLeft = 40;
-                const paddingRight = 12;
-                const paddingTop = 14;
-                const paddingBottom = 20;
+                const paddingRight = 14;
+                const paddingTop = 18;
+                const paddingBottom = 26;
                 const graphW = Math.max(1, w - paddingLeft - paddingRight);
                 const graphH = Math.max(1, h - paddingTop - paddingBottom);
                 const maxScale = 120;
 
-                // Horizontal Grid Lines & Labels
-                const gridLevels = [0, 30, 60, 90, 120];
+                // Helper to map dB value to Y coordinate
+                const yForDb = (db) => {
+                    const clamped = Math.max(0, Math.min(maxScale, db));
+                    return paddingTop + graphH - (clamped / maxScale) * graphH;
+                };
+
+                // Horizontal Y-Axis Grid Lines & Labels (30, 50, 70, 90, 110 dB)
+                const gridLevels = [30, 50, 70, 90, 110];
                 historyCtx.font = '10px "JetBrains Mono", monospace';
                 historyCtx.textAlign = 'right';
                 historyCtx.textBaseline = 'middle';
 
                 gridLevels.forEach(lvl => {
-                    const y = paddingTop + graphH - (lvl / maxScale) * graphH;
+                    const y = yForDb(lvl);
                     historyCtx.beginPath();
                     historyCtx.moveTo(paddingLeft, y);
                     historyCtx.lineTo(w - paddingRight, y);
-                    historyCtx.strokeStyle = lvl === 90 ? 'rgba(239, 68, 68, 0.25)' : 'rgba(51, 65, 85, 0.45)';
+                    historyCtx.strokeStyle = lvl === 90 ? 'rgba(239, 68, 68, 0.28)' : 'rgba(51, 65, 85, 0.45)';
                     historyCtx.lineWidth = 1;
                     historyCtx.stroke();
 
-                    historyCtx.fillStyle = '#64748b';
+                    historyCtx.fillStyle = lvl === 90 ? 'rgba(248, 113, 113, 0.8)' : '#64748b';
                     historyCtx.fillText(`${lvl}`, paddingLeft - 8, y);
                 });
 
-                // Build Path from historyBuffer
-                const stepX = graphW / (HISTORY_SIZE - 1);
-                const points = [];
-                for (let i = 0; i < HISTORY_SIZE; i++) {
-                    const val = historyBuffer[i];
-                    if (val !== null) {
-                        const x = paddingLeft + i * stepX;
-                        const clamped = Math.max(0, Math.min(maxScale, val));
-                        const y = paddingTop + graphH - (clamped / maxScale) * graphH;
-                        points.push({ x, y, val: clamped });
-                    }
+                // Subtle 75 dB spike threshold line
+                const spikeThreshold = 75;
+                const thresholdY = yForDb(spikeThreshold);
+                historyCtx.save();
+                historyCtx.setLineDash([4, 4]);
+                historyCtx.beginPath();
+                historyCtx.moveTo(paddingLeft, thresholdY);
+                historyCtx.lineTo(w - paddingRight, thresholdY);
+                historyCtx.strokeStyle = 'rgba(249, 115, 22, 0.35)';
+                historyCtx.lineWidth = 1;
+                historyCtx.stroke();
+                historyCtx.restore();
+
+                // Vertical X-Axis Time Gridlines & Labels
+                const timeTicks = selectedWindowSeconds === 300
+                    ? [
+                        { frac: 0.0, label: '-5m' },
+                        { frac: 0.2, label: '-4m' },
+                        { frac: 0.4, label: '-3m' },
+                        { frac: 0.6, label: '-2m' },
+                        { frac: 0.8, label: '-1m' },
+                        { frac: 1.0, label: 'Now' }
+                    ]
+                    : selectedWindowSeconds === 60
+                    ? [
+                        { frac: 0.0, label: '-1m' },
+                        { frac: 0.25, label: '-45s' },
+                        { frac: 0.5, label: '-30s' },
+                        { frac: 0.75, label: '-15s' },
+                        { frac: 1.0, label: 'Now' }
+                    ]
+                    : [
+                        { frac: 0.0, label: '-30s' },
+                        { frac: 0.333, label: '-20s' },
+                        { frac: 0.666, label: '-10s' },
+                        { frac: 1.0, label: 'Now' }
+                    ];
+
+                historyCtx.textBaseline = 'top';
+                timeTicks.forEach((tick, idx) => {
+                    const x = paddingLeft + tick.frac * graphW;
+                    historyCtx.beginPath();
+                    historyCtx.moveTo(x, paddingTop);
+                    historyCtx.lineTo(x, paddingTop + graphH);
+                    historyCtx.strokeStyle = 'rgba(51, 65, 85, 0.25)';
+                    historyCtx.lineWidth = 1;
+                    historyCtx.stroke();
+
+                    historyCtx.fillStyle = tick.label === 'Now' ? '#94a3b8' : '#64748b';
+                    historyCtx.textAlign = idx === 0 ? 'left' : (idx === timeTicks.length - 1 ? 'right' : 'center');
+                    historyCtx.fillText(tick.label, x, paddingTop + graphH + 7);
+                });
+
+                // Determine visible buckets for selected time window
+                const visibleCount = Math.round((selectedWindowSeconds * 1000) / BUCKET_DURATION_MS);
+                const nowMs = Date.now();
+                const windowStartMs = nowMs - selectedWindowSeconds * 1000;
+
+                // Include the live in-progress bucket if listening
+                const allSamples = historyBuckets.slice(-visibleCount);
+                if (isListening && bucketCount > 0) {
+                    allSamples.push({
+                        ts: nowMs,
+                        avg: bucketSum / bucketCount,
+                        peak: bucketPeak
+                    });
                 }
 
-                if (points.length < 2) {
-                    // Empty state hint
+                const visibleSamples = allSamples.filter(s => s.ts >= windowStartMs);
+
+                if (visibleSamples.length < 1) {
                     historyCtx.fillStyle = '#475569';
                     historyCtx.font = '12px "Inter", sans-serif';
                     historyCtx.textAlign = 'center';
+                    historyCtx.textBaseline = 'middle';
                     historyCtx.fillText(
                         isListening ? 'Gathering audio samples...' : 'Click "Start Listening" to begin real-time recording',
                         paddingLeft + graphW / 2,
@@ -598,47 +677,106 @@
                     return;
                 }
 
-                // Vertical Color Gradient matching dB thresholds
-                const strokeGrad = historyCtx.createLinearGradient(0, paddingTop + graphH, 0, paddingTop);
-                strokeGrad.addColorStop(0.0, '#10b981');
-                strokeGrad.addColorStop(0.4, '#eab308');
-                strokeGrad.addColorStop(0.7, '#f97316');
-                strokeGrad.addColorStop(1.0, '#ef4444');
+                const points = visibleSamples.map(s => {
+                    const progress = Math.max(0, Math.min(1, (s.ts - windowStartMs) / (selectedWindowSeconds * 1000)));
+                    return {
+                        x: paddingLeft + progress * graphW,
+                        yAvg: yForDb(s.avg),
+                        yPeak: yForDb(s.peak),
+                        avg: s.avg,
+                        peak: s.peak
+                    };
+                });
 
-                const fillGrad = historyCtx.createLinearGradient(0, paddingTop + graphH, 0, paddingTop);
-                fillGrad.addColorStop(0.0, 'rgba(16, 185, 129, 0.05)');
-                fillGrad.addColorStop(0.4, 'rgba(234, 179, 8, 0.14)');
-                fillGrad.addColorStop(0.7, 'rgba(249, 115, 22, 0.20)');
-                fillGrad.addColorStop(1.0, 'rgba(239, 68, 68, 0.28)');
-
-                // Area Fill
-                historyCtx.beginPath();
-                historyCtx.moveTo(points[0].x, paddingTop + graphH);
+                // Draw subtle vertical peak bars from average up to bucket peak
                 for (let i = 0; i < points.length; i++) {
-                    historyCtx.lineTo(points[i].x, points[i].y);
+                    const p = points[i];
+                    if (p.peak - p.avg > 1.5 || p.peak >= spikeThreshold) {
+                        const isLoud = p.peak >= spikeThreshold;
+                        const isDanger = p.peak >= 90;
+                        historyCtx.beginPath();
+                        historyCtx.moveTo(p.x, p.yAvg);
+                        historyCtx.lineTo(p.x, p.yPeak);
+                        historyCtx.lineWidth = isLoud ? 2.2 : 1.2;
+                        historyCtx.strokeStyle = isDanger
+                            ? 'rgba(239, 68, 68, 0.78)'
+                            : isLoud
+                                ? 'rgba(249, 115, 22, 0.65)'
+                                : 'rgba(148, 163, 184, 0.28)';
+                        historyCtx.stroke();
+                    }
                 }
-                historyCtx.lineTo(points[points.length - 1].x, paddingTop + graphH);
-                historyCtx.closePath();
-                historyCtx.fillStyle = fillGrad;
-                historyCtx.fill();
 
-                // Main Waveform Stroke
-                historyCtx.beginPath();
-                historyCtx.moveTo(points[0].x, points[0].y);
-                for (let i = 1; i < points.length; i++) {
-                    historyCtx.lineTo(points[i].x, points[i].y);
+                // Main Average Line & Area Fill
+                if (points.length >= 2) {
+                    const strokeGrad = historyCtx.createLinearGradient(0, paddingTop + graphH, 0, paddingTop);
+                    strokeGrad.addColorStop(0.0, '#10b981');
+                    strokeGrad.addColorStop(0.4, '#eab308');
+                    strokeGrad.addColorStop(0.7, '#f97316');
+                    strokeGrad.addColorStop(1.0, '#ef4444');
+
+                    const fillGrad = historyCtx.createLinearGradient(0, paddingTop + graphH, 0, paddingTop);
+                    fillGrad.addColorStop(0.0, 'rgba(16, 185, 129, 0.05)');
+                    fillGrad.addColorStop(0.4, 'rgba(234, 179, 8, 0.14)');
+                    fillGrad.addColorStop(0.7, 'rgba(249, 115, 22, 0.20)');
+                    fillGrad.addColorStop(1.0, 'rgba(239, 68, 68, 0.26)');
+
+                    historyCtx.beginPath();
+                    historyCtx.moveTo(points[0].x, paddingTop + graphH);
+                    for (let i = 0; i < points.length; i++) {
+                        historyCtx.lineTo(points[i].x, points[i].yAvg);
+                    }
+                    historyCtx.lineTo(points[points.length - 1].x, paddingTop + graphH);
+                    historyCtx.closePath();
+                    historyCtx.fillStyle = fillGrad;
+                    historyCtx.fill();
+
+                    historyCtx.beginPath();
+                    historyCtx.moveTo(points[0].x, points[0].yAvg);
+                    for (let i = 1; i < points.length; i++) {
+                        historyCtx.lineTo(points[i].x, points[i].yAvg);
+                    }
+                    historyCtx.strokeStyle = strokeGrad;
+                    historyCtx.lineWidth = 2;
+                    historyCtx.lineJoin = 'round';
+                    historyCtx.lineCap = 'round';
+                    historyCtx.stroke();
                 }
-                historyCtx.strokeStyle = strokeGrad;
-                historyCtx.lineWidth = 2.2;
-                historyCtx.lineJoin = 'round';
-                historyCtx.lineCap = 'round';
-                historyCtx.stroke();
 
-                // Glowing dot at the latest point
+                // Highlight Spike Dots (75+ dB) & Session Peak Dot
+                let sessionPeakPoint = null;
+                for (let i = 0; i < points.length; i++) {
+                    const p = points[i];
+                    if (p.peak >= spikeThreshold) {
+                        const isDanger = p.peak >= 90;
+                        historyCtx.beginPath();
+                        historyCtx.arc(p.x, p.yPeak, isDanger ? 3.2 : 2.5, 0, Math.PI * 2);
+                        historyCtx.fillStyle = isDanger ? '#ef4444' : '#f97316';
+                        historyCtx.fill();
+                    }
+                    if (Number.isFinite(maxDb) && Math.abs(p.peak - maxDb) < 0.8) {
+                        if (!sessionPeakPoint || p.peak >= sessionPeakPoint.peak) {
+                            sessionPeakPoint = p;
+                        }
+                    }
+                }
+
+                // Emphasize the highest peak marker in the visible window
+                if (sessionPeakPoint) {
+                    historyCtx.beginPath();
+                    historyCtx.arc(sessionPeakPoint.x, sessionPeakPoint.yPeak, 5, 0, Math.PI * 2);
+                    historyCtx.fillStyle = '#ef4444';
+                    historyCtx.fill();
+                    historyCtx.lineWidth = 1.8;
+                    historyCtx.strokeStyle = '#ffffff';
+                    historyCtx.stroke();
+                }
+
+                // Glowing dot at the latest average point
                 const last = points[points.length - 1];
-                const profile = getSoundProfile(last.val);
+                const profile = getSoundProfile(last.avg);
                 historyCtx.beginPath();
-                historyCtx.arc(last.x, last.y, 4, 0, Math.PI * 2);
+                historyCtx.arc(last.x, last.yAvg, 4, 0, Math.PI * 2);
                 historyCtx.fillStyle = '#ffffff';
                 historyCtx.fill();
                 historyCtx.lineWidth = 2;
@@ -699,15 +837,35 @@
                     // Smooth needle response for readability
                     smoothedDb = smoothedDb === 0 ? currentDb : smoothedDb * 0.78 + currentDb * 0.22;
 
-                    // Update statistics
+                    // Update statistics using raw instantaneous peak so spikes aren't missed
                     if (smoothedDb < minDb) minDb = smoothedDb;
-                    if (smoothedDb > maxDb) maxDb = smoothedDb;
+                    if (currentDb > maxDb) maxDb = currentDb;
                     dbSum += smoothedDb;
                     dbCount++;
 
-                    // Push into scrolling history buffer
-                    historyBuffer.shift();
-                    historyBuffer.push(smoothedDb);
+                    // Accumulate into 0.5s bucket to preserve spikes over 5 minutes
+                    const nowMs = Date.now();
+                    if (bucketStartTime === 0) bucketStartTime = nowMs;
+
+                    bucketSum += currentDb;
+                    bucketCount++;
+                    if (currentDb > bucketPeak) bucketPeak = currentDb;
+
+                    if (nowMs - bucketStartTime >= BUCKET_DURATION_MS) {
+                        historyBuckets.push({
+                            ts: nowMs,
+                            avg: bucketSum / bucketCount,
+                            peak: bucketPeak
+                        });
+                        if (historyBuckets.length > MAX_BUCKETS) {
+                            historyBuckets.shift();
+                        }
+                        // Reset accumulator for next 0.5s bucket
+                        bucketStartTime = nowMs;
+                        bucketSum = 0;
+                        bucketCount = 0;
+                        bucketPeak = -Infinity;
+                    }
 
                     updateUI(smoothedDb);
                     drawGauge(smoothedDb, maxDb);
@@ -851,7 +1009,11 @@
                 maxDb = -Infinity;
                 dbSum = 0;
                 dbCount = 0;
-                historyBuffer.fill(null);
+                historyBuckets = [];
+                bucketStartTime = 0;
+                bucketSum = 0;
+                bucketCount = 0;
+                bucketPeak = -Infinity;
 
                 minDbEl.textContent = '--';
                 avgDbEl.textContent = '--';
@@ -866,9 +1028,35 @@
                 drawHistory();
             }
 
+            function setTimeWindow(seconds) {
+                selectedWindowSeconds = seconds;
+                windowBtns.forEach(btn => {
+                    const isActive = parseInt(btn.dataset.window, 10) === seconds;
+                    btn.className = isActive
+                        ? 'window-btn px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold bg-sky-500/20 text-sky-400 border border-sky-500/30 transition-all'
+                        : 'window-btn px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold text-slate-400 hover:text-white border border-transparent transition-all';
+                });
+                const labelMap = {
+                    30: '30-second rolling history with 0.5s bucket peak preservation & spike markers',
+                    60: '1-minute rolling history with 0.5s bucket peak preservation & spike markers',
+                    300: '5-minute rolling history with 0.5s bucket peak preservation & spike markers'
+                };
+                if (historySubtitle && labelMap[seconds]) {
+                    historySubtitle.textContent = labelMap[seconds];
+                }
+                drawHistory();
+            }
+
             // ------------------------------------------------------------------
             // 9. Event Listeners
             // ------------------------------------------------------------------
+            windowBtns.forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const secs = parseInt(btn.dataset.window, 10);
+                    if (!Number.isNaN(secs)) setTimeWindow(secs);
+                });
+            });
+
             toggleBtn.addEventListener('click', () => {
                 if (isListening) {
                     stopListening();
